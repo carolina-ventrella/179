@@ -51,6 +51,13 @@ td input,td select{padding:4px 6px;font-size:13px}.sv{font-weight:600}.sv.R{colo
     <label for="password">Senha</label><input id="password" type="password" autocomplete="current-password" required>
     <button class="btn" id="enter">Entrar</button>
   </form>
+  <form id="reset" class="fr" hidden>
+    <label for="newpass">Nova senha</label>
+    <input id="newpass" type="password" autocomplete="new-password" minlength="8" required>
+    <label for="confirmPass">Confirmar nova senha</label>
+    <input id="confirmPass" type="password" autocomplete="new-password" minlength="8" required>
+    <button class="btn" id="resetButton">Salvar nova senha</button>
+  </form>
   <button class="btn" id="logout" hidden>Sair</button>
 </section>
 <div id="dashboard" hidden>
@@ -246,7 +253,43 @@ async function start() {
     message('A conexão do painel com o Supabase aguarda configuração.');
     return;
   }
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  let recovery = fragment.get('type') === 'recovery';
+  const linkError = fragment.has('error') || new URLSearchParams(location.search).has('error');
   supabaseClient = window.supabase.createClient(url,key);
+  function showRecovery() {
+    recovery = true;
+    $('login').hidden = true;
+    $('logout').hidden = true;
+    $('dashboard').hidden = true;
+    $('reset').hidden = false;
+    message('Escolha sua nova senha para acessar o painel.');
+  }
+  supabaseClient.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY' && session) showRecovery();
+  });
+  $('reset').onsubmit = async event => {
+    event.preventDefault();
+    const password = $('newpass').value;
+    if (password !== $('confirmPass').value) {
+      message('As duas senhas precisam ser iguais.');
+      return;
+    }
+    $('resetButton').disabled = true;
+    try {
+      const {error} = await supabaseClient.auth.updateUser({password});
+      if (error) throw error;
+      await supabaseClient.auth.signOut({scope:'local'});
+      $('reset').reset();
+      $('reset').hidden = true;
+      $('login').hidden = false;
+      message('Senha atualizada. Entre com sua nova senha.');
+    } catch {
+      message('Não foi possível atualizar. Confira a senha ou solicite outro link.');
+    } finally {
+      $('resetButton').disabled = false;
+    }
+  };
   $('login').hidden = false;
   $('login').onsubmit = async event => {
     event.preventDefault();
@@ -265,7 +308,11 @@ async function start() {
   try {
     const {data,error} = await supabaseClient.auth.getSession();
     if (error) throw error;
-    if (data.session) {
+    if (recovery && data.session && !linkError) {
+      showRecovery();
+    } else if (linkError || recovery) {
+      message('O link de redefinição expirou ou não é válido. Solicite um novo link.');
+    } else if (data.session) {
       $('logout').hidden = false;
       await loadDashboard();
     } else message('Entre com a conta autorizada da equipe.');
